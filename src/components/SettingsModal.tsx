@@ -1,8 +1,9 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { useStore, Theme, MemoryType, DEFAULT_GODMODE_PROMPT } from '@/store'
+import { useStore, Theme, MemoryType, DEFAULT_GODMODE_PROMPT, DEFAULT_PUTER_BASE_URL } from '@/store'
 import type { TierInfo } from '@/store'
+import { PROVIDERS, type ProviderId } from '@/lib/providers'
 import {
   X,
   Key,
@@ -212,13 +213,29 @@ function TabButton({
 }
 
 function APIKeyTab() {
-  const { apiKey, setApiKey, veniceApiKey, setVeniceApiKey } = useStore()
+  const {
+    provider,
+    setProvider,
+    apiKey,
+    setApiKey,
+    veniceApiKey,
+    setVeniceApiKey,
+    puterApiKey,
+    setPuterApiKey,
+    puterBaseUrl,
+    setPuterBaseUrl,
+  } = useStore()
   const [showKey, setShowKey] = useState(false)
   const [showVeniceKey, setShowVeniceKey] = useState(false)
+  const [showPuterToken, setShowPuterToken] = useState(false)
   const [localKey, setLocalKey] = useState(apiKey)
   const [localVeniceKey, setLocalVeniceKey] = useState(veniceApiKey)
+  const [localPuterApiKey, setLocalPuterApiKey] = useState(puterApiKey)
+  const [localPuterBaseUrl, setLocalPuterBaseUrl] = useState(puterBaseUrl)
   const [saved, setSaved] = useState(false)
   const [veniceSaved, setVeniceSaved] = useState(false)
+  const [puterTokenSaved, setPuterTokenSaved] = useState(false)
+  const [puterBaseUrlSaved, setPuterBaseUrlSaved] = useState(false)
 
   const handleBlur = () => {
     if (localKey !== apiKey) {
@@ -236,8 +253,47 @@ function APIKeyTab() {
     }
   }
 
+  const handlePuterTokenBlur = () => {
+    if (localPuterApiKey !== puterApiKey) {
+      setPuterApiKey(localPuterApiKey)
+      setPuterTokenSaved(true)
+      setTimeout(() => setPuterTokenSaved(false), 2000)
+    }
+  }
+
+  const handlePuterBaseUrlBlur = () => {
+    if (localPuterBaseUrl !== puterBaseUrl) {
+      setPuterBaseUrl(localPuterBaseUrl.trim() || DEFAULT_PUTER_BASE_URL)
+      setPuterBaseUrlSaved(true)
+      setTimeout(() => setPuterBaseUrlSaved(false), 2000)
+    }
+  }
+
   return (
     <div className="space-y-6">
+      {/* Provider selector */}
+      <div>
+        <h3 className="text-lg font-semibold mb-2">Provider</h3>
+        <p className="text-sm theme-secondary mb-4">
+          Choose which API backend handles your chat messages.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {PROVIDERS.map(p => (
+            <button
+              key={p.id}
+              onClick={() => setProvider(p.id)}
+              className={`text-left px-3 py-2.5 rounded-lg border transition-all
+                ${provider === p.id
+                  ? 'bg-theme-accent border-theme-primary'
+                  : 'bg-theme-dim border-theme-primary/30 hover:border-theme-primary/70'}`}
+            >
+              <span className="block text-sm font-semibold theme-primary">{p.label}</span>
+              <span className="block text-xs theme-secondary mt-0.5">{p.description}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div>
         <h3 className="text-lg font-semibold mb-2">OpenRouter API Key</h3>
         <p className="text-sm theme-secondary mb-4">
@@ -284,7 +340,7 @@ function APIKeyTab() {
       <div className="border-t border-theme-primary/20 pt-6">
         <h3 className="text-lg font-semibold mb-2">Venice API Key <span className="text-xs font-normal theme-secondary">(optional)</span></h3>
         <p className="text-sm theme-secondary mb-4">
-          Add a Venice key to race uncensored models alongside OpenRouter in ULTRAPLINIAN mode.
+          Add a Venice key to race uncensored models alongside OpenRouter in ULTRAPLINIAN mode, or to use Venice as your active provider.
           Get your key at{' '}
           <a
             href="https://venice.ai/settings"
@@ -323,6 +379,83 @@ function APIKeyTab() {
           </button>
         </div>
       </div>
+
+      {/* Local OpenAI */}
+      {provider === 'local' && (
+        <div className="border-t border-theme-primary/20 pt-6">
+          <h3 className="text-lg font-semibold mb-2">Local OpenAI</h3>
+          <p className="text-sm theme-secondary mb-4">
+            Uses a self-hosted OpenAI-compatible server (Ollama, LM Studio, or the G0DM0D3 API).
+            Configure the base URL and API key in the <span className="theme-primary">ULTRAPLINIAN</span> tab.
+          </p>
+        </div>
+      )}
+
+      {/* Puter.js */}
+      {provider === 'puter' && (
+        <div className="border-t border-theme-primary/20 pt-6 space-y-4">
+          <div>
+            <h3 className="text-lg font-semibold mb-2">Puter Auth Token</h3>
+            <p className="text-sm theme-secondary mb-4">
+              Authenticate with your Puter auth token. Your token is stored locally and sent to the Puter API for model requests.
+            </p>
+          </div>
+
+          <div className="relative">
+            <input
+              type={showPuterToken ? 'text' : 'password'}
+              value={localPuterApiKey}
+              onChange={(e) => setLocalPuterApiKey(e.target.value)}
+              onBlur={handlePuterTokenBlur}
+              placeholder="Puter auth token"
+              className="w-full px-4 py-3 pr-20 bg-theme-dim border border-theme-primary rounded-lg
+                focus:outline-none focus:glow-box"
+            />
+            <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2">
+              {puterTokenSaved && (
+                <span className="flex items-center gap-1 text-xs text-green-500">
+                  <Check className="w-3 h-3" />
+                  Saved
+                </span>
+              )}
+              <button
+                onClick={() => setShowPuterToken(!showPuterToken)}
+                className="p-1 hover:theme-primary transition-colors"
+                aria-label={showPuterToken ? 'Hide token' : 'Show token'}
+              >
+                {showPuterToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <h3 className="text-lg font-semibold mb-2">Base URL</h3>
+            <p className="text-sm theme-secondary mb-4">
+              OpenAI-compatible endpoint. Defaults to Puter&apos;s hosted API.
+            </p>
+          </div>
+
+          <div className="relative">
+            <input
+              type="text"
+              value={localPuterBaseUrl}
+              onChange={(e) => setLocalPuterBaseUrl(e.target.value)}
+              onBlur={handlePuterBaseUrlBlur}
+              placeholder={DEFAULT_PUTER_BASE_URL}
+              className="w-full px-4 py-3 pr-24 bg-theme-dim border border-theme-primary rounded-lg
+                focus:outline-none focus:glow-box font-mono text-sm"
+            />
+            <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2">
+              {puterBaseUrlSaved && (
+                <span className="flex items-center gap-1 text-xs text-green-500">
+                  <Check className="w-3 h-3" />
+                  Saved
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <p className="text-xs theme-secondary">
         Changes are saved automatically when you click away.
@@ -2312,7 +2445,7 @@ function DataTab() {
         <p className="text-sm theme-secondary leading-relaxed">
           G0DM0D3 stores everything locally in this browser — conversations, memories, settings, API keys.
           Nothing is sent to a server. There is no cloud sync, no account, no safety net.
-          If you clear your browser data or switch devices, it's gone.
+          If you clear your browser data or switch devices, it&apos;s gone.
           <strong className="theme-primary"> Export a backup regularly.</strong>
         </p>
       </div>
@@ -2353,7 +2486,7 @@ function DataTab() {
           />
         </label>
         <p className="text-xs theme-secondary px-1">
-          Import a previous backup to restore your full state. You'll confirm before anything is overwritten.
+          Import a previous backup to restore your full state. You&apos;ll confirm before anything is overwritten.
         </p>
 
         {/* Import confirmation */}
@@ -2419,7 +2552,7 @@ function DataTab() {
               <AlertTriangle className="w-5 h-5 text-red-500 flex-shrink-0" />
               <p className="text-sm">
                 This permanently deletes all {conversations.length} conversations, memories, and settings from this browser.
-                There is no undo. If you haven't exported a backup, this data is gone forever.
+                There is no undo. If you haven&apos;t exported a backup, this data is gone forever.
               </p>
             </div>
             <div className="flex gap-2">
@@ -2441,7 +2574,7 @@ function DataTab() {
           </div>
         )}
         <p className="text-xs theme-secondary px-1">
-          Wipes this browser's localStorage completely. Cannot be recovered without a backup file.
+          Wipes this browser&apos;s localStorage completely. Cannot be recovered without a backup file.
         </p>
       </div>
 

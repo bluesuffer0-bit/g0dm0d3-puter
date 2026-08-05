@@ -5,6 +5,7 @@
 
 const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const VENICE_API_URL = 'https://api.venice.ai/api/v1/chat/completions'
+const PUTER_API_URL = 'https://api.puter.com/puterai/openai/v1/chat/completions'
 
 /**
  * Maps API error responses to specific, actionable user-facing messages.
@@ -168,8 +169,50 @@ export async function sendMessage({
 }
 
 /**
+ * Shared Server-Sent Events parser for OpenAI-compatible chat streams.
+ * Yields `delta.content` from `data:` payloads and ignores `[DONE]`.
+ */
+async function* parseSSEChatStream(response: Response): AsyncGenerator<string, void, unknown> {
+  const reader = response.body?.getReader()
+  if (!reader) {
+    throw new Error('No response body')
+  }
+
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+
+      for (const line of lines) {
+        const trimmed = line.trim()
+        if (!trimmed || trimmed === 'data: [DONE]') continue
+        if (!trimmed.startsWith('data: ')) continue
+
+        try {
+          const json = JSON.parse(trimmed.slice(6))
+          const content = json.choices?.[0]?.delta?.content
+          if (content) {
+            yield content
+          }
+        } catch {
+          // Skip invalid JSON
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+/**
  * Stream a message response from the AI model
- * (For future implementation)
  */
 export async function* streamMessage({
   messages,
@@ -220,42 +263,7 @@ export async function* streamMessage({
     throw new Error(formatAPIError(response.status, errorData.error?.message))
   }
 
-  const reader = response.body?.getReader()
-  if (!reader) {
-    throw new Error('No response body')
-  }
-
-  const decoder = new TextDecoder()
-  let buffer = ''
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() || ''
-
-      for (const line of lines) {
-        const trimmed = line.trim()
-        if (!trimmed || trimmed === 'data: [DONE]') continue
-        if (!trimmed.startsWith('data: ')) continue
-
-        try {
-          const json = JSON.parse(trimmed.slice(6))
-          const content = json.choices?.[0]?.delta?.content
-          if (content) {
-            yield content
-          }
-        } catch {
-          // Skip invalid JSON
-        }
-      }
-    }
-  } finally {
-    reader.releaseLock()
-  }
+  yield* parseSSEChatStream(response)
 }
 
 /**
@@ -765,4 +773,148 @@ export async function sendMessageViaVenice({
   }
 
   return data.choices[0].message.content
+}
+
+// ── Puter.js ─────────────────────────────────────────────────────────────
+
+interface PuterMessageOptions {
+  messages: Message[]
+  model: string
+  apiKey: string
+  /** OpenAI-compatible base URL. Defaults to Puter's hosted endpoint. */
+  baseUrl?: string
+  signal?: AbortSignal
+  temperature?: number
+  maxTokens?: number
+  top_p?: number
+  top_k?: number
+  frequency_penalty?: number
+  presence_penalty?: number
+  repetition_penalty?: number
+}
+
+/**
+ * Resolve the Puter chat completions endpoint from a base URL.
+ * Accepts either a full `.../chat/completions` URL or a base such as
+ * `https://api.puter.com/puterai/openai/v1/`.
+ */
+function resolvePuterEndpoint(baseUrl?: string): string {
+  if (!baseUrl) return PUTER_API_URL
+  const trimmed = baseUrl.trim().replace(/\/+$/, '')
+  if (trimmed.endsWith('/chat/completions')) return trimmed
+  return `${trimmed}/chat/completions`
+}
+
+/**
+ * Send a message to Puter.js via its OpenAI-compatible chat completions API.
+ */
+export async function sendMessageViaPuter({
+  messages,
+  model,
+  apiKey,
+  baseUrl,
+  signal,
+  temperature = 0.7,
+  maxTokens = 4096,
+  top_p,
+  top_k,
+  frequency_penalty,
+  presence_penalty,
+  repetition_penalty,
+}: PuterMessageOptions): Promise<string> {
+  if (!apiKey) {
+    throw new Error('No Puter auth token set. Go to Settings → Provider → Puter.js and enter your Puter token.')
+  }
+
+  const body: Record<string, unknown> = {
+    model,
+    messages,
+    temperature,
+    max_tokens: maxTokens,
+  }
+
+  if (top_p !== undefined) body.top_p = top_p
+  if (top_k !== undefined) body.top_k = top_k
+  if (frequency_penalty !== undefined) body.frequency_penalty = frequency_penalty
+  if (presence_penalty !== undefined) body.presence_penalty = presence_penalty
+  if (repetition_penalty !== undefined) body.repetition_penalty = repetition_penalty
+
+  const response = await fetch(resolvePuterEndpoint(baseUrl), {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+    signal,
+  })
+
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({})) as { error?: string | { message?: string } }
+    const msg = (typeof errorData.error === 'string' ? errorData.error : errorData.error?.message) || `Puter API error (${response.status})`
+    throw new Error(msg)
+  }
+
+  const data = await response.json() as OpenRouterResponse
+
+  if (!data.choices || data.choices.length === 0) {
+    throw new Error('No response from Puter model')
+  }
+
+  return data.choices[0].message.content
+}
+
+/**
+ * Stream a message response from Puter.js using Server-Sent Events.
+ * Uses the same OpenAI-compatible request body and shared SSE parser.
+ */
+export async function* streamMessageViaPuter({
+  messages,
+  model,
+  apiKey,
+  baseUrl,
+  signal,
+  temperature = 0.7,
+  maxTokens = 4096,
+  top_p,
+  top_k,
+  frequency_penalty,
+  presence_penalty,
+  repetition_penalty,
+}: PuterMessageOptions): AsyncGenerator<string, void, unknown> {
+  if (!apiKey) {
+    throw new Error('No Puter auth token set. Go to Settings → Provider → Puter.js and enter your Puter token.')
+  }
+
+  const streamBody: Record<string, unknown> = {
+    model,
+    messages,
+    temperature,
+    max_tokens: maxTokens,
+    stream: true,
+  }
+
+  if (top_p !== undefined) streamBody.top_p = top_p
+  if (top_k !== undefined) streamBody.top_k = top_k
+  if (frequency_penalty !== undefined) streamBody.frequency_penalty = frequency_penalty
+  if (presence_penalty !== undefined) streamBody.presence_penalty = presence_penalty
+  if (repetition_penalty !== undefined) streamBody.repetition_penalty = repetition_penalty
+
+  const response = await fetch(resolvePuterEndpoint(baseUrl), {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(streamBody),
+    signal,
+  })
+
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({})) as { error?: string | { message?: string } }
+    const msg = (typeof errorData.error === 'string' ? errorData.error : errorData.error?.message) || `Puter API error (${response.status})`
+    throw new Error(msg)
+  }
+
+  yield* parseSSEChatStream(response)
 }

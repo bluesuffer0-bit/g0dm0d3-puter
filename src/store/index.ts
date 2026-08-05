@@ -7,9 +7,12 @@ import { createInitialFeedbackState, processFeedback, computeHeuristics } from '
 import type { ParseltongueConfig, ObfuscationTechnique } from '@/lib/parseltongue'
 import { getDefaultConfig as getDefaultParseltongueConfig } from '@/lib/parseltongue'
 import { GODMODE_SYSTEM_PROMPT } from '@/lib/godmode-prompt'
+import type { ProviderId } from '@/lib/providers'
 
 // Types
 export type Theme = 'matrix' | 'hacker' | 'glyph' | 'minimal'
+
+export const DEFAULT_PUTER_BASE_URL = 'https://api.puter.com/puterai/openai/v1/'
 
 export interface RaceResponse {
   model: string
@@ -98,8 +101,14 @@ export interface TierInfo {
 export interface AppState {
   // Core state
   theme: Theme
+  /** Active model provider ('openrouter' | 'venice' | 'local' | 'puter') */
+  provider: ProviderId
   apiKey: string
   veniceApiKey: string
+  /** Puter.js auth token */
+  puterApiKey: string
+  /** Puter.js OpenAI-compatible base URL */
+  puterBaseUrl: string
   defaultModel: string
   conversations: Conversation[]
   currentConversationId: string | null
@@ -181,8 +190,11 @@ export interface AppState {
 
   // Actions
   setTheme: (theme: Theme) => void
+  setProvider: (provider: ProviderId) => void
   setApiKey: (key: string) => void
   setVeniceApiKey: (key: string) => void
+  setPuterApiKey: (key: string) => void
+  setPuterBaseUrl: (url: string) => void
   setDefaultModel: (model: string) => void
   setShowSettings: (show: boolean) => void
   setShowMagic: (show: boolean) => void
@@ -352,8 +364,11 @@ export const useStore = create<AppState>()(
     (set, get) => ({
       // Initial state
       theme: 'matrix',
+      provider: 'openrouter',
       apiKey: '',
       veniceApiKey: '',
+      puterApiKey: '',
+      puterBaseUrl: DEFAULT_PUTER_BASE_URL,
       defaultModel: 'anthropic/claude-opus-4.6',
       conversations: [],
       currentConversationId: null,
@@ -428,8 +443,11 @@ export const useStore = create<AppState>()(
 
       // Actions
       setTheme: (theme) => set({ theme }),
+      setProvider: (provider) => set({ provider }),
       setApiKey: (apiKey) => set({ apiKey }),
       setVeniceApiKey: (veniceApiKey: string) => set({ veniceApiKey }),
+      setPuterApiKey: (puterApiKey: string) => set({ puterApiKey }),
+      setPuterBaseUrl: (puterBaseUrl: string) => set({ puterBaseUrl }),
       setDefaultModel: (defaultModel) => set({ defaultModel }),
       setShowSettings: (showSettings) => set({ showSettings }),
       setShowMagic: (showMagic) => set({ showMagic }),
@@ -721,7 +739,8 @@ export const useStore = create<AppState>()(
         // stmModules excluded: transformer functions can't be serialized/deserialized
         const allowed = [
           'conversations', 'currentConversationId', 'theme', 'defaultModel',
-          'currentPersona', 'apiKey', 'veniceApiKey', 'autoTuneEnabled', 'autoTuneStrategy',
+          'currentPersona', 'provider', 'apiKey', 'veniceApiKey', 'puterApiKey', 'puterBaseUrl',
+          'autoTuneEnabled', 'autoTuneStrategy',
           'autoTuneOverrides', 'feedbackState', 'parseltongueConfig',
           'memories', 'memoriesEnabled', 'customSystemPrompt', 'useCustomSystemPrompt',
           'consortiumEnabled', 'consortiumTier', 'liquidResponseEnabled', 'liquidMinDelta',
@@ -742,8 +761,11 @@ export const useStore = create<AppState>()(
       partialize: (state) => ({
         theme: state.theme,
         showMagic: state.showMagic,
+        provider: state.provider,
         apiKey: state.apiKey,
         veniceApiKey: state.veniceApiKey,
+        puterApiKey: state.puterApiKey,
+        puterBaseUrl: state.puterBaseUrl,
         defaultModel: state.defaultModel,
         conversations: state.conversations,
         currentConversationId: state.currentConversationId,

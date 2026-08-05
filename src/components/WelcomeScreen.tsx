@@ -1,6 +1,7 @@
 'use client'
 
 import { useStore } from '@/store'
+import { providerHasCredentials } from '@/lib/providers'
 import { Key, Terminal } from 'lucide-react'
 
 interface WelcomeScreenProps {
@@ -8,13 +9,27 @@ interface WelcomeScreenProps {
 }
 
 export function WelcomeScreen({ onOpenSettings }: WelcomeScreenProps) {
-  const { apiKey, ultraplinianApiUrl, ultraplinianApiKey, createConversation, theme } = useStore()
+  const {
+    provider,
+    apiKey,
+    veniceApiKey,
+    puterApiKey,
+    ultraplinianApiUrl,
+    ultraplinianApiKey,
+    createConversation,
+    theme,
+  } = useStore()
 
   // Proxy mode: API server available, no personal key needed
   const proxyMode = !apiKey && !!ultraplinianApiUrl && !!ultraplinianApiKey
 
+  const hasProviderCredentials = providerHasCredentials(
+    provider === 'openrouter' && proxyMode ? 'local' : provider,
+    { apiKey, veniceApiKey, puterApiKey, ultraplinianApiUrl, ultraplinianApiKey }
+  )
+
   const handleStart = () => {
-    if (apiKey || proxyMode) {
+    if (hasProviderCredentials) {
       createConversation()
     } else {
       onOpenSettings()
@@ -82,7 +97,7 @@ export function WelcomeScreen({ onOpenSettings }: WelcomeScreenProps) {
 
       {/* CTA */}
       <div className="flex flex-col items-center gap-4">
-        {apiKey || proxyMode ? (
+        {hasProviderCredentials ? (
           <button
             onClick={handleStart}
             className="flex items-center gap-2 px-6 py-3

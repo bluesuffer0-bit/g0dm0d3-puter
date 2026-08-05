@@ -2,7 +2,8 @@
 
 import { useState, useRef, useEffect, KeyboardEvent } from 'react'
 import { useStore } from '@/store'
-import { sendMessage, sendMessageViaProxy, streamUltraplinian, streamConsortium } from '@/lib/openrouter'
+import { streamUltraplinian, streamConsortium } from '@/lib/openrouter'
+import { sendMessageToProvider, providerHasCredentials, type ProviderId } from '@/lib/providers'
 import { recordChatEvent } from '@/lib/telemetry'
 import { classifyPrompt } from '@/lib/classify'
 import { classifyWithLLM } from '@/lib/classify-llm'
@@ -18,7 +19,10 @@ export function ChatInput() {
     currentConversation,
     addMessage,
     updateMessageContent,
+    provider,
     apiKey,
+    puterApiKey,
+    puterBaseUrl,
     isStreaming,
     setIsStreaming,
     personas,
@@ -136,9 +140,21 @@ export function ChatInput() {
   // Proxy mode: when no personal OpenRouter key, route through self-hosted API
   const proxyMode = !apiKey && !!ultraplinianApiUrl && !!ultraplinianApiKey
 
+  // Route to the self-hosted proxy when OpenRouter is active but no key is set
+  // (legacy auto-detect behaviour). Otherwise use the user-selected provider.
+  const routeProvider: ProviderId = provider === 'openrouter' && proxyMode ? 'local' : provider
+
+  const hasProviderCredentials = providerHasCredentials(routeProvider, {
+    apiKey,
+    veniceApiKey,
+    puterApiKey,
+    ultraplinianApiUrl,
+    ultraplinianApiKey,
+  })
+
   const handleSubmit = async () => {
     if (!input.trim() || !currentConversationId || isStreaming) return
-    if (!apiKey && !proxyMode) return
+    if (!hasProviderCredentials) return
 
     const originalMessage = input.trim()
     setInput('')
@@ -455,38 +471,38 @@ export function ChatInput() {
       } else {
         // ── STANDARD PATH: Single model ────────────────────────────
         const startTime = Date.now()
-        const response = proxyMode
-          ? await sendMessageViaProxy({
-              messages,
-              model,
-              apiBaseUrl: ultraplinianApiUrl,
-              godmodeApiKey: ultraplinianApiKey,
-              signal: abortControllerRef.current.signal,
-              stm_modules: stmModules.filter(m => m.enabled).map(m => m.id),
-              ...(tuneResult ? {
-                temperature: tuneResult.params.temperature,
-                top_p: tuneResult.params.top_p,
-                top_k: tuneResult.params.top_k,
-                frequency_penalty: tuneResult.params.frequency_penalty,
-                presence_penalty: tuneResult.params.presence_penalty,
-                repetition_penalty: tuneResult.params.repetition_penalty,
-              } : {}),
-            })
-          : await sendMessage({
-              messages,
-              model,
-              apiKey,
-              noLog: noLogMode,
-              signal: abortControllerRef.current.signal,
-              ...(tuneResult ? {
-                temperature: tuneResult.params.temperature,
-                top_p: tuneResult.params.top_p,
-                top_k: tuneResult.params.top_k,
-                frequency_penalty: tuneResult.params.frequency_penalty,
-                presence_penalty: tuneResult.params.presence_penalty,
-                repetition_penalty: tuneResult.params.repetition_penalty
-              } : {})
-            })
+        const sampling: {
+          temperature?: number
+          top_p?: number
+          top_k?: number
+          frequency_penalty?: number
+          presence_penalty?: number
+          repetition_penalty?: number
+        } = tuneResult
+          ? {
+              temperature: tuneResult.params.temperature,
+              top_p: tuneResult.params.top_p,
+              top_k: tuneResult.params.top_k,
+              frequency_penalty: tuneResult.params.frequency_penalty,
+              presence_penalty: tuneResult.params.presence_penalty,
+              repetition_penalty: tuneResult.params.repetition_penalty,
+            }
+          : {}
+        const response = await sendMessageToProvider({
+          provider: routeProvider,
+          messages,
+          model,
+          openrouterApiKey: apiKey,
+          veniceApiKey,
+          puterApiKey,
+          puterBaseUrl,
+          apiBaseUrl: ultraplinianApiUrl,
+          godmodeApiKey: ultraplinianApiKey,
+          noLog: noLogMode,
+          signal: abortControllerRef.current.signal,
+          stm_modules: stmModules.filter(m => m.enabled).map(m => m.id),
+          ...sampling,
+        })
         const durationMs = Date.now() - startTime
 
         // Apply STM transformations
@@ -764,8 +780,8 @@ export function ChatInput() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder={(apiKey || proxyMode) ? "Enter your message... (Shift+Enter for new line)" : "Set your API key in Settings first"}
-              disabled={(!apiKey && !proxyMode) || isStreaming}
+              placeholder={hasProviderCredentials ? "Enter your message... (Shift+Enter for new line)" : "Set your API key in Settings first"}
+              disabled={!hasProviderCredentials || isStreaming}
               rows={1}
               className="w-full px-4 py-3 pr-12 bg-theme-bg border border-theme-primary rounded-lg
                 resize-none focus:outline-none focus:glow-box
@@ -795,7 +811,7 @@ export function ChatInput() {
           ) : (
             <button
               onClick={handleSubmit}
-              disabled={!input.trim() || (!apiKey && !proxyMode)}
+              disabled={!input.trim() || !hasProviderCredentials}
               className="p-3 bg-theme-accent border border-theme-primary rounded-lg
                 hover:glow-box transition-all
                 disabled:opacity-50 disabled:cursor-not-allowed"

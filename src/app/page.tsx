@@ -8,6 +8,7 @@ import { WelcomeScreen } from '@/components/WelcomeScreen'
 import { useStore } from '@/store'
 import { useEasterEggs } from '@/hooks/useEasterEggs'
 import { useApiAutoDetect } from '@/hooks/useApiAutoDetect'
+import { providerHasCredentials } from '@/lib/providers'
 
 export default function Home() {
   const {
@@ -15,7 +16,10 @@ export default function Home() {
     currentConversation,
     showSettings,
     setShowSettings,
+    provider,
     apiKey,
+    veniceApiKey,
+    puterApiKey,
     ultraplinianApiUrl,
     ultraplinianApiKey,
     isHydrated
@@ -31,6 +35,12 @@ export default function Home() {
 
   // Proxy mode: API server available but no personal OpenRouter key
   const proxyMode = !apiKey && !!ultraplinianApiUrl && !!ultraplinianApiKey
+
+  // Whether the active provider has enough credentials to start chatting
+  const hasProviderCredentials = providerHasCredentials(
+    provider === 'openrouter' && proxyMode ? 'local' : provider,
+    { apiKey, veniceApiKey, puterApiKey, ultraplinianApiUrl, ultraplinianApiKey }
+  )
 
   // Sync theme class to <html> so CSS variables (scrollbar colours, etc.)
   // cascade to elements outside <main>
@@ -66,7 +76,7 @@ export default function Home() {
 
       {/* Main content */}
       <div className={`flex-1 flex flex-col transition-all duration-300 ${sidebarOpen ? 'ml-0' : 'ml-0'}`}>
-        {(!apiKey && !proxyMode) || !currentConversation ? (
+        {(!hasProviderCredentials || !currentConversation) ? (
           <WelcomeScreen onOpenSettings={() => setShowSettings(true)} />
         ) : (
           <ChatArea />
